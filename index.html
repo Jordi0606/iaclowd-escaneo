@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Entrega de palés</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: #f3f4f6; color: #111827; }
+  header { background: #0f3d5e; color: #fff; padding: 14px 16px; font-size: 18px; font-weight: 600; }
+  main { padding: 14px; max-width: 520px; margin: 0 auto; }
+  .estado { border-radius: 12px; padding: 18px 16px; font-size: 20px; font-weight: 600; line-height: 1.35; margin-bottom: 14px; background: #fff; border: 2px solid #d1d5db; min-height: 84px; }
+  .ok { background: #dcfce7; border-color: #16a34a; color: #14532d; }
+  .aviso { background: #fef3c7; border-color: #d97706; color: #78350f; }
+  .error { background: #fee2e2; border-color: #dc2626; color: #7f1d1d; }
+  button { width: 100%; font-size: 19px; padding: 16px; border-radius: 12px; border: 0; margin-bottom: 10px; font-weight: 600; }
+  .primario { background: #0f3d5e; color: #fff; }
+  .secundario { background: #e5e7eb; color: #111827; }
+  #lector { width: 100%; border-radius: 12px; overflow: hidden; margin-bottom: 10px; background: #000; }
+  label { display: block; font-size: 15px; margin: 6px 0; color: #374151; }
+  input[type=text] { width: 100%; font-size: 20px; padding: 14px; border-radius: 10px; border: 2px solid #9ca3af; margin-bottom: 10px; text-transform: uppercase; }
+  ul { list-style: none; padding: 0; margin: 8px 0 0; }
+  li { background: #fff; border-radius: 8px; padding: 10px 12px; margin-bottom: 6px; font-size: 15px; border-left: 6px solid #9ca3af; }
+  li.ok { border-left-color: #16a34a; } li.aviso { border-left-color: #d97706; } li.error { border-left-color: #dc2626; }
+  .pie { font-size: 13px; color: #6b7280; margin-top: 12px; }
+</style>
+</head>
+<body>
+<header>Entrega de palés</header>
+<main>
+  <div id="estado" class="estado">Escanea el código de cada palé al descargarlo.</div>
+  <div id="lector"></div>
+  <div id="lectorFoto" style="display:none"></div>
+  <button id="btnCamara" class="primario">Abrir cámara</button>
+  <button id="btnFoto" class="secundario">Hacer foto del código</button>
+  <input id="foto" type="file" accept="image/*" capture="environment" style="display:none">
+  <label for="codigo">O escribe el código (o usa el lector de la PDA):</label>
+  <input id="codigo" type="text" autocomplete="off" autocapitalize="characters" placeholder="Código del palé">
+  <button id="btnEnviar" class="secundario">Registrar código</button>
+  <ul id="historial"></ul>
+  <div class="pie" id="pie"></div>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<script>
+(function () {
+  var params = new URLSearchParams(location.search);
+  var clave = params.get('k') || '';
+  var ahoraSim = params.get('t') || '';
+  var modoPda = params.get('d') === 'pda';
+  var API = 'https://n8n-host.iaclowd.com/webhook/escaneo-pales-api';
+  var estado = document.getElementById('estado');
+  var historial = document.getElementById('historial');
+  var codigoInput = document.getElementById('codigo');
+  var ubic = null, ultimo = { codigo: '', t: 0 }, ocupado = false, lector = null, camaraActiva = false;
+
+  function mostrar(texto, tipo) { estado.textContent = texto; estado.className = 'estado ' + (tipo || ''); }
+  function vibrar(tipo) { try { if (navigator.vibrate) navigator.vibrate(tipo === 'ok' ? 120 : [250, 120, 250]); } catch (e) {} }
+
+  if (!clave) { mostrar('Enlace incompleto: falta la clave del camión. Pide el enlace a la oficina.', 'error'); }
+  if (ahoraSim) document.getElementById('pie').textContent = 'Modo prueba: hora simulada ' + ahoraSim;
+
+  try {
+    if (navigator.geolocation) navigator.geolocation.watchPosition(function (p) {
+      ubic = { lat: p.coords.latitude, lon: p.coords.longitude, precision: p.coords.accuracy };
+    }, function () { ubic = null; }, { enableHighAccuracy: true, maximumAge: 30000, timeout: 20000 });
+  } catch (e) { ubic = null; }
+
+  function registrar(codigo, dispositivo) {
+    codigo = String(codigo || '').trim().toUpperCase();
+    if (!codigo || ocupado || !clave) return;
+    var ahora = Date.now();
+    if (codigo === ultimo.codigo && ahora - ultimo.t < 4000) return;   // misma lectura repetida por la cámara
+    ultimo = { codigo: codigo, t: ahora };
+    ocupado = true;
+    mostrar('Registrando ' + codigo + '…');
+    var cuerpo = { clave: clave, codigo: codigo, dispositivo: dispositivo };
+    if (ahoraSim) cuerpo.ahora = ahoraSim;
+    if (ubic) { cuerpo.lat = ubic.lat; cuerpo.lon = ubic.lon; cuerpo.precision = ubic.precision; }
+    fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cuerpo) })
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        var tipo = !d || !d.mensaje ? 'error'
+          : d.ok === false ? 'error'
+          : (d.resultado === 'registrado' ? 'ok' : 'aviso');
+        var texto = d && d.mensaje ? d.mensaje : 'No se ha podido registrar. Vuelve a intentarlo.';
+        mostrar(texto, tipo); vibrar(tipo);
+        var li = document.createElement('li'); li.className = tipo;
+        li.textContent = new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }) + ' · ' + codigo + ' · ' + texto;
+        historial.insertBefore(li, historial.firstChild);
+      })
+      .catch(function () { mostrar('Sin conexión: el palé ' + codigo + ' NO se ha registrado. Vuelve a escanearlo.', 'error'); vibrar('error'); ultimo = { codigo: '', t: 0 }; })
+      .then(function () { ocupado = false; });
+  }
+
+  document.getElementById('btnCamara').addEventListener('click', function () {
+    if (typeof Html5Qrcode === 'undefined') { mostrar('No se ha podido cargar el lector. Usa «Hacer foto del código» o escribe el código.', 'aviso'); return; }
+    var btn = this;
+    if (camaraActiva) { lector.stop().then(function () { camaraActiva = false; btn.textContent = 'Abrir cámara'; }); return; }
+    lector = lector || new Html5Qrcode('lector');
+    lector.start({ facingMode: 'environment' }, { fps: 10, qrbox: { width: 240, height: 240 } },
+      function (texto) { registrar(texto, 'movil'); }, function () {})
+      .then(function () { camaraActiva = true; btn.textContent = 'Cerrar cámara'; })
+      .catch(function () { mostrar('La cámara en directo no está disponible aquí. Usa «Hacer foto del código».', 'aviso'); });
+  });
+
+  document.getElementById('btnFoto').addEventListener('click', function () { document.getElementById('foto').click(); });
+  // ---- Lectura de una foto: lector nativo del móvil (si existe) y, si no, html5-qrcode a varios tamaños ----
+  var lectorFoto = null;
+  function unicos(lista) { var v = []; lista.forEach(function (x) { x = String(x || '').trim(); if (x && v.indexOf(x) < 0) v.push(x); }); return v; }
+  function aCanvas(fuente, maxLado) {
+    var w = fuente.width, h = fuente.height, f = Math.min(1, maxLado / Math.max(w, h));
+    var c = document.createElement('canvas'); c.width = Math.round(w * f); c.height = Math.round(h * f);
+    c.getContext('2d').drawImage(fuente, 0, 0, c.width, c.height); return c;
+  }
+  function canvasAFichero(c) { return new Promise(function (ok) { c.toBlob(function (b) { ok(new File([b], 'foto.jpg', { type: 'image/jpeg' })); }, 'image/jpeg', 0.92); }); }
+  function cargarImagen(f) {
+    if (window.createImageBitmap) return createImageBitmap(f);
+    return new Promise(function (ok, ko) { var im = new Image(); im.onload = function () { ok(im); }; im.onerror = ko; im.src = URL.createObjectURL(f); });
+  }
+  function conNativo(img) {
+    if (!('BarcodeDetector' in window)) return Promise.resolve([]);
+    try { return new BarcodeDetector().detect(img).then(function (r) { return unicos(r.map(function (x) { return x.rawValue; })); }).catch(function () { return []; }); }
+    catch (e) { return Promise.resolve([]); }
+  }
+  function conLibreria(img, tamanos) {
+    if (typeof Html5Qrcode === 'undefined' || !tamanos.length) return Promise.resolve([]);
+    lectorFoto = lectorFoto || new Html5Qrcode('lectorFoto');
+    return canvasAFichero(aCanvas(img, tamanos[0])).then(function (f) { return lectorFoto.scanFile(f, false); })
+      .then(function (t) { try { lectorFoto.clear(); } catch (e) {} return unicos([t]); })
+      .catch(function () { try { lectorFoto.clear(); } catch (e) {} return conLibreria(img, tamanos.slice(1)); });
+  }
+  function leerFoto(f) {
+    return cargarImagen(f).then(function (img) {
+      return conNativo(img).then(function (v) { return v.length ? v : conLibreria(img, [1600, 1000, 700, 2400]); });
+    });
+  }
+
+  document.getElementById('foto').addEventListener('change', function (e) {
+    var f = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!f) return;
+    mostrar('Leyendo la foto…');
+    leerFoto(f).then(function (codigos) {
+      if (codigos.length === 1) { ultimo = { codigo: '', t: 0 }; registrar(codigos[0], 'movil'); }
+      else if (codigos.length > 1) { mostrar('Hay ' + codigos.length + ' códigos en la foto. Haz la foto a un solo código.', 'aviso'); vibrar('error'); }
+      else { mostrar('No se ha leído ningún código. Haz la foto de cerca, con el código entero y sin reflejos. Si no, escríbelo abajo.', 'aviso'); vibrar('error'); }
+    }).catch(function () { mostrar('No se ha podido abrir la foto. Vuelve a probar o escribe el código abajo.', 'aviso'); });
+  });
+
+  function enviarManual() { var c = codigoInput.value; codigoInput.value = ''; registrar(c, modoPda ? 'pda' : 'manual'); codigoInput.focus(); }
+  document.getElementById('btnEnviar').addEventListener('click', enviarManual);
+  codigoInput.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); enviarManual(); } });
+  if (modoPda) codigoInput.focus();
+})();
+</script>
+</body>
+</html>

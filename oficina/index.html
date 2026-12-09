@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Oficina · Control de entregas</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: #f3f4f6; color: #111827; font-size: 15px; }
+  header { background: #0f3d5e; color: #fff; padding: 12px 18px; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  header h1 { font-size: 18px; margin: 0; flex: 1; }
+  header .info { font-size: 13px; opacity: .85; }
+  header button, header label { font-size: 13px; color: #fff; }
+  header button { background: transparent; border: 1px solid rgba(255,255,255,.5); border-radius: 8px; padding: 6px 10px; cursor: pointer; }
+  main { padding: 16px; max-width: 1400px; margin: 0 auto; }
+  .tarjetas { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .tarjeta { background: #fff; border-radius: 12px; padding: 14px 16px; border-left: 6px solid #9ca3af; }
+  .tarjeta .n { font-size: 28px; font-weight: 700; }
+  .tarjeta .t { font-size: 13px; color: #4b5563; }
+  .tarjeta.rojo { border-left-color: #dc2626; } .tarjeta.ambar { border-left-color: #d97706; } .tarjeta.verde { border-left-color: #16a34a; } .tarjeta.azul { border-left-color: #0f3d5e; }
+  .cols { display: grid; grid-template-columns: 2fr 1fr; gap: 16px; }
+  @media (max-width: 1000px) { .cols { grid-template-columns: 1fr; } }
+  section { background: #fff; border-radius: 12px; padding: 14px 16px; margin-bottom: 16px; }
+  section h2 { font-size: 16px; margin: 0 0 10px; }
+  .viaje h3 { font-size: 15px; margin: 0 0 4px; }
+  .viaje .sub { font-size: 13px; color: #4b5563; margin-bottom: 8px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 6px 6px; border-bottom: 1px solid #e5e7eb; vertical-align: top; }
+  th { font-size: 12px; color: #6b7280; font-weight: 600; }
+  .b { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+  .b.pendiente { background: #e5e7eb; } .b.en_curso { background: #dbeafe; color: #1e3a8a; } .b.entregada { background: #dcfce7; color: #14532d; } .b.no_entregada { background: #fee2e2; color: #7f1d1d; }
+  .b.inc { background: #fee2e2; color: #7f1d1d; }
+  .tarde { color: #b91c1c; font-weight: 600; }
+  .lista { list-style: none; padding: 0; margin: 0; max-height: 460px; overflow: auto; }
+  .lista li { padding: 8px 10px; border-left: 5px solid #9ca3af; background: #f9fafb; border-radius: 6px; margin-bottom: 6px; font-size: 14px; }
+  .lista li.rojo { border-left-color: #dc2626; } .lista li.ambar { border-left-color: #d97706; } .lista li.verde { border-left-color: #16a34a; } .lista li.azul { border-left-color: #2563eb; }
+  .lista .h { font-size: 12px; color: #6b7280; }
+  .vacio { color: #6b7280; font-size: 14px; }
+  .btn { background: #0f3d5e; color: #fff; border: 0; border-radius: 8px; padding: 5px 9px; font-size: 12px; cursor: pointer; }
+  #login { max-width: 360px; margin: 60px auto; background: #fff; padding: 22px; border-radius: 14px; }
+  #login h2 { margin-top: 0; }
+  #login input { width: 100%; font-size: 16px; padding: 11px; margin-bottom: 10px; border: 1px solid #9ca3af; border-radius: 8px; }
+  #login button { width: 100%; font-size: 16px; padding: 12px; border: 0; border-radius: 8px; background: #0f3d5e; color: #fff; font-weight: 600; }
+  .msg { margin-top: 10px; font-size: 14px; color: #7f1d1d; }
+  .oculto { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Control de entregas · Oficina</h1>
+  <span class="info" id="actualizado"></span>
+  <label id="lblSim" class="oculto"><input type="checkbox" id="verSim"> Ver simulación</label>
+  <button id="btnSalir" class="oculto">Salir</button>
+</header>
+
+<div id="login">
+  <h2>Acceso de oficina</h2>
+  <input id="email" type="email" placeholder="Email" autocomplete="username">
+  <input id="pass" type="password" placeholder="Contraseña" autocomplete="current-password">
+  <button id="btnEntrar">Entrar</button>
+  <div class="msg" id="msgLogin"></div>
+</div>
+
+<main id="panel" class="oculto">
+  <div class="tarjetas" id="tarjetas"></div>
+  <div class="cols">
+    <div>
+      <section><h2>Camiones y paradas</h2><div id="viajes"></div></section>
+      <section><h2>Palés con problema</h2><div id="pales"></div></section>
+    </div>
+    <div>
+      <section><h2>Alertas para la oficina</h2><ul class="lista" id="alertas"></ul></section>
+      <section><h2>Avisos enviados</h2><ul class="lista" id="avisos"></ul></section>
+    </div>
+  </div>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+(function () {
+  var SUPABASE_URL = 'https://aylldzrdixgyignvisdk.supabase.co';
+  var CLAVE_PUBLICA = 'sb_publishable_QDoeLvMBKR45l8JgIYkTmw_iYHL69p1';   // clave pública: sin usuario de oficina no da acceso a nada
+  var REFRESCO_MS = 15000;
+  var $ = function (id) { return document.getElementById(id); };
+  var almacen;
+  try { localStorage.setItem('_p', '1'); localStorage.removeItem('_p'); almacen = localStorage; } catch (e) { almacen = undefined; }
+  var sb = supabase.createClient(SUPABASE_URL, CLAVE_PUBLICA, { auth: { persistSession: !!almacen, storage: almacen } });
+  var temporizador = null;
+
+  function esc(t) { return String(t == null ? '' : t).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function hora(iso) { if (!iso) return '–'; return new Date(iso).toLocaleTimeString('es-ES', { timeZone: 'Europe/Madrid', hour: '2-digit', minute: '2-digit' }); }
+  function haceMin(iso) { return iso ? Math.round((Date.now() - new Date(iso).getTime()) / 60000) : null; }
+  function verSim() { return $('verSim').checked; }
+  var NOMBRE_ESTADO = { pendiente: 'Pendiente', en_curso: 'En el cliente', entregada: 'Entregada', no_entregada: 'No entregada' };
+  var NOMBRE_VIAJE = { planificado: 'En base', en_ruta: 'En ruta', finalizado: 'Finalizado', cancelado: 'Cancelado' };
+
+  function textoEvento(e) {
+    var d = e.detalle || {};
+    switch (e.tipo) {
+      case 'incidencia': return ['rojo', 'Incidencia minuto 35 (' + ({ A: 'superado', B: 'previsto', C: 'esperando, está cerca', D: 'sin señal GPS', E: 'fuera de horario' }[d.accion_prevista] || d.accion_prevista || '') + ') · pedido ' + (d.pedido || '') + ' · motivo: ' + (e.motivo || '')];
+      case 'entrega_incompleta': return ['rojo', 'Entrega incompleta: ' + d.pales_escaneados + ' de ' + d.pales_en_camion + ' palés escaneados. Al cliente no se le ha enviado nada.'];
+      case 'pales_no_entregados': return ['rojo', 'Palés no entregados: ' + (d.codigos || []).join(', ') + '. Decidir si salen hoy en otro camión.'];
+      case 'escaneo_cliente_equivocado': return ['rojo', 'Intento de descargar un palé en el cliente equivocado: ' + d.codigo + ' (pedido ' + (d.pedido_del_pale || '') + '). Se le avisó al chófer.'];
+      case 'aviso_chofer_descarga': return ['ambar', 'Descarga larga: ' + d.minutos_parado + ' min parado. Aviso enviado al chófer.'];
+      case 'cierre_manual_parada': return ['azul', 'Parada cerrada a mano por la oficina: ' + d.pales_escaneados + ' de ' + d.pales_en_camion + ' palés.'];
+      case 'ruta_no_disponible': return ['ambar', 'El servicio de rutas no respondió; se usó la última ruta o una estimación.'];
+      case 'entrega_confirmada': return ['verde', 'Entrega confirmada: ' + d.pales_escaneados + ' de ' + d.pales_en_camion + ' palés.'];
+      case 'escaneo_entrega': return e.motivo === 'dentro de zona' ? null : ['ambar', 'Palé escaneado ' + e.motivo + ' (' + d.codigo + '): pendiente de revisar.'];
+      default: return null;
+    }
+  }
+
+  function mostrarPanel(si) {
+    $('login').classList.toggle('oculto', si); $('panel').classList.toggle('oculto', !si);
+    $('btnSalir').classList.toggle('oculto', !si); $('lblSim').classList.toggle('oculto', !si);
+  }
+
+  function entrar() {
+    $('msgLogin').textContent = 'Entrando…';
+    sb.auth.signInWithPassword({ email: $('email').value.trim(), password: $('pass').value }).then(function (r) {
+      $('pass').value = '';
+      if (r.error) { $('msgLogin').textContent = 'Email o contraseña incorrectos.'; return; }
+      comprobarAcceso();
+    });
+  }
+
+  function comprobarAcceso() {
+    sb.rpc('es_oficina').then(function (r) {
+      if (r.error || r.data !== true) { $('msgLogin').textContent = 'Este usuario no tiene acceso de oficina.'; sb.auth.signOut(); mostrarPanel(false); return; }
+      $('msgLogin').textContent = ''; mostrarPanel(true); cargar();
+      clearInterval(temporizador); temporizador = setInterval(cargar, REFRESCO_MS);
+    });
+  }
+
+  function cargar() {
+    var sim = verSim();
+    var desde = new Date(Date.now() - 36 * 3600 * 1000).toISOString();
+    var qViajes = sb.from('viajes').select('id,tipo,estado,salida_prevista,salida_real,seguimiento,vehiculo_id,vehiculos(matricula,nombre),paradas(id,orden,estado,hora_prometida,hora_referencia,hora_estimada_actual,llegada_real,salida_real,minutos_parado,incidencia_activa,avisos_incidencia,pedido_id,pedidos(referencia,clientes_destino(nombre)))')
+      .eq('simulacion', sim).or('estado.in.(planificado,en_ruta),salida_prevista.gte.' + desde).order('salida_prevista', { ascending: true });
+    var qEventos = sb.from('eventos').select('id,tipo,motivo,detalle,creado_en,parada_id,viaje_id').eq('simulacion', sim).gte('creado_en', desde)
+      .in('tipo', ['incidencia', 'entrega_incompleta', 'pales_no_entregados', 'escaneo_cliente_equivocado', 'aviso_chofer_descarga', 'cierre_manual_parada', 'ruta_no_disponible', 'entrega_confirmada', 'escaneo_entrega'])
+      .order('creado_en', { ascending: false }).limit(80);
+    var qAvisos = sb.from('avisos').select('id,destinatario,mensaje,estado_envio,enviado_en,creado_en').eq('simulacion', sim).gte('creado_en', desde).order('creado_en', { ascending: false }).limit(60);
+    Promise.all([qViajes, qEventos, qAvisos]).then(function (rs) {
+      var err = rs.find(function (r) { return r.error; });
+      if (err) { $('actualizado').textContent = 'Error al leer los datos: ' + err.error.message; return; }
+      var viajes = rs[0].data || [];
+      var idsV = viajes.map(function (v) { return v.id; });
+      var idsVeh = viajes.map(function (v) { return v.vehiculo_id; });
+      var idsPed = [].concat.apply([], viajes.map(function (v) { return (v.paradas || []).map(function (p) { return p.pedido_id; }); })).filter(Boolean);
+      var vacio = Promise.resolve({ data: [] });
+      return Promise.all([
+        idsV.length ? sb.from('cargas').select('viaje_id,pale_id,pales(codigo,estado,pedido_id)').in('viaje_id', idsV) : vacio,
+        idsV.length ? sb.from('entregas').select('parada_id,pale_id,dentro_de_zona').in('viaje_id', idsV) : vacio,
+        idsVeh.length ? sb.from('posiciones').select('vehiculo_id,registrado_en').in('vehiculo_id', idsVeh).order('registrado_en', { ascending: false }).limit(200) : vacio,
+        idsPed.length ? sb.from('pales').select('codigo,estado,pedido_id,pedidos(referencia,clientes_destino(nombre))').in('pedido_id', idsPed).in('estado', ['no_entregado', 'pendiente_revision']) : vacio,
+      ]).then(function (extra) { pintar(viajes, rs[1].data || [], rs[2].data || [], extra); });
+    }).catch(function () { $('actualizado').textContent = 'Sin conexión. Reintentando…'; });
+  }
+
+  function pintar(viajes, eventos, avisos, extra) {
+    var cargas = extra[0].data || [], entregas = extra[1].data || [], posiciones = extra[2].data || [], palesMal = extra[3].data || [];
+    var ultPos = {}; posiciones.forEach(function (p) { if (!ultPos[p.vehiculo_id]) ultPos[p.vehiculo_id] = p.registrado_en; });
+    var enRuta = 0, pendientes = 0, incid = 0;
+    var html = viajes.map(function (v) {
+      if (v.estado === 'en_ruta') enRuta++;
+      var paradas = (v.paradas || []).slice().sort(function (a, b) { return a.orden - b.orden; });
+      var filas = paradas.map(function (p) {
+        if (p.estado === 'pendiente' || p.estado === 'en_curso') pendientes++;
+        if (p.incidencia_activa) incid++;
+        var total = cargas.filter(function (c) { return c.viaje_id === v.id && c.pales && c.pales.pedido_id === p.pedido_id; }).length;
+        var hechos = entregas.filter(function (e) { return e.parada_id === p.id; }).length;
+        var ref = p.hora_referencia || p.hora_prometida;
+        var tarde = p.hora_estimada_actual && ref && new Date(p.hora_estimada_actual) > new Date(new Date(ref).getTime() + 35 * 60000);
+        var puedeCerrar = v.estado === 'en_ruta' && (p.estado === 'pendiente' || p.estado === 'en_curso');
+        var cli = p.pedidos && p.pedidos.clientes_destino ? p.pedidos.clientes_destino.nombre : '';
+        return '<tr><td>' + p.orden + '</td><td>' + esc(cli) + '<br><span class="h">' + esc(p.pedidos ? p.pedidos.referencia : '') + '</span></td>' +
+          '<td>' + hora(p.hora_prometida) + '</td><td>' + hora(p.hora_referencia) + '</td>' +
+          '<td class="' + (tarde ? 'tarde' : '') + '">' + (p.estado === 'pendiente' ? hora(p.hora_estimada_actual) : '–') + '</td>' +
+          '<td>' + hora(p.llegada_real) + ' / ' + hora(p.salida_real) + (p.minutos_parado != null ? '<br><span class="h">' + p.minutos_parado + ' min</span>' : '') + '</td>' +
+          '<td>' + hechos + ' / ' + total + '</td>' +
+          '<td><span class="b ' + p.estado + '">' + (NOMBRE_ESTADO[p.estado] || p.estado) + '</span>' + (p.incidencia_activa ? ' <span class="b inc">Incidencia</span>' : '') + '</td>' +
+          '<td>' + (puedeCerrar ? '<button class="btn" data-cerrar="' + p.id + '">Cerrar</button>' : '') + '</td></tr>';
+      }).join('');
+      var veh = v.vehiculos ? (v.vehiculos.matricula + (v.vehiculos.nombre ? ' · ' + v.vehiculos.nombre : '')) : '';
+      var gps = v.seguimiento === 'sin_gps' ? 'sin GPS (por escaneos)' : (ultPos[v.vehiculo_id] ? 'última posición hace ' + haceMin(ultPos[v.vehiculo_id]) + ' min' : 'sin posiciones');
+      return '<div class="viaje"><h3>' + esc(veh) + ' · ' + (NOMBRE_VIAJE[v.estado] || v.estado) + '</h3>' +
+        '<div class="sub">Salida prevista ' + hora(v.salida_prevista) + ' · real ' + hora(v.salida_real) + ' · ' + esc(gps) + '</div>' +
+        '<table><tr><th>#</th><th>Cliente / pedido</th><th>Prometida</th><th>Avisada</th><th>Prevista</th><th>Llegada / salida</th><th>Palés</th><th>Estado</th><th></th></tr>' + filas + '</table></div>';
+    }).join('<hr style="border:0;border-top:1px solid #e5e7eb;margin:14px 0">');
+    $('viajes').innerHTML = html || '<p class="vacio">No hay viajes en las últimas 36 horas.</p>';
+
+    var alertas = eventos.map(function (e) { var t = textoEvento(e); return t ? '<li class="' + t[0] + '"><div class="h">' + hora(e.creado_en) + '</div>' + esc(t[1]) + '</li>' : ''; }).filter(Boolean);
+    $('alertas').innerHTML = alertas.join('') || '<li class="vacio">Sin alertas.</li>';
+    $('avisos').innerHTML = avisos.map(function (a) {
+      return '<li class="' + (a.estado_envio === 'fallido' ? 'rojo' : 'azul') + '"><div class="h">' + hora(a.enviado_en || a.creado_en) + ' · ' + esc(a.destinatario) + ' · ' + esc(a.estado_envio) + '</div>' + esc(a.mensaje) + '</li>';
+    }).join('') || '<li class="vacio">Sin avisos.</li>';
+    $('pales').innerHTML = palesMal.length ? '<table><tr><th>Palé</th><th>Pedido</th><th>Cliente</th><th>Estado</th></tr>' + palesMal.map(function (p) {
+      return '<tr><td>' + esc(p.codigo) + '</td><td>' + esc(p.pedidos ? p.pedidos.referencia : '') + '</td><td>' + esc(p.pedidos && p.pedidos.clientes_destino ? p.pedidos.clientes_destino.nombre : '') + '</td><td>' + (p.estado === 'no_entregado' ? 'No entregado' : 'Pendiente de revisar') + '</td></tr>';
+    }).join('') + '</table>' : '<p class="vacio">Ningún palé con problema.</p>';
+
+    var malos = palesMal.length;
+    $('tarjetas').innerHTML = [
+      ['azul', enRuta, 'Camiones en ruta'], ['azul', pendientes, 'Paradas por hacer'],
+      [incid ? 'rojo' : 'verde', incid, 'Incidencias activas'], [malos ? 'rojo' : 'verde', malos, 'Palés con problema'],
+    ].map(function (t) { return '<div class="tarjeta ' + t[0] + '"><div class="n">' + t[1] + '</div><div class="t">' + t[2] + '</div></div>'; }).join('');
+    $('actualizado').textContent = 'Actualizado ' + new Date().toLocaleTimeString('es-ES', { timeZone: 'Europe/Madrid' }) + (verSim() ? ' · SIMULACIÓN' : '');
+  }
+
+  document.addEventListener('click', function (e) {
+    var id = e.target && e.target.getAttribute && e.target.getAttribute('data-cerrar');
+    if (!id) return;
+    var motivo = window.prompt('¿Cerrar esta parada a mano? Los palés sin escanear pasarán a «no entregado». Motivo (opcional):', '');
+    if (motivo === null) return;
+    e.target.disabled = true;
+    sb.rpc('oficina_cerrar_parada', { p_parada: id, p_motivo: motivo }).then(function (r) {
+      window.alert(r.error ? 'No se ha podido cerrar: ' + r.error.message : r.data.mensaje);
+      cargar();
+    });
+  });
+  $('btnEntrar').addEventListener('click', entrar);
+  $('pass').addEventListener('keydown', function (e) { if (e.key === 'Enter') entrar(); });
+  $('btnSalir').addEventListener('click', function () { clearInterval(temporizador); sb.auth.signOut().then(function () { mostrarPanel(false); }); });
+  $('verSim').addEventListener('change', cargar);
+  if (new URLSearchParams(location.search).get('sim') === '1') $('verSim').checked = true;
+  sb.auth.getSession().then(function (r) { if (r.data && r.data.session) comprobarAcceso(); });
+})();
+</script>
+</body>
+</html>

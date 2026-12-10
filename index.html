@@ -23,10 +23,18 @@
   li { background: #fff; border-radius: 8px; padding: 10px 12px; margin-bottom: 6px; font-size: 15px; border-left: 6px solid #9ca3af; }
   li.ok { border-left-color: #16a34a; } li.aviso { border-left-color: #d97706; } li.error { border-left-color: #dc2626; }
   .pie { font-size: 13px; color: #6b7280; margin-top: 12px; }
+  .peligro { background: #fff; color: #b91c1c; border: 2px solid #b91c1c; margin-top: 28px; }
+  .cerrar { background: #15803d; color: #fff; margin-top: 18px; }
+  #panelInc { display: none; background: #fff; border: 2px solid #b91c1c; border-radius: 12px; padding: 14px; margin-top: 12px; }
+  #panelInc h2 { font-size: 18px; margin: 0 0 10px; color: #7f1d1d; }
+  .opcion { display: flex; align-items: center; gap: 10px; font-size: 17px; padding: 10px 6px; border-bottom: 1px solid #f3f4f6; }
+  .opcion input { width: 22px; height: 22px; }
+  textarea { width: 100%; font-size: 17px; padding: 10px; border-radius: 10px; border: 2px solid #9ca3af; min-height: 70px; margin: 10px 0; }
+  #ordenCarga { font-size: 15px; background: #fff; border-radius: 10px; padding: 8px 12px; margin-top: 8px; display: none; }
 </style>
 </head>
 <body>
-<header>Entrega de palés</header>
+<header id="titulo">Entrega de palés</header>
 <main>
   <div id="estado" class="estado">Escanea el código de cada palé al descargarlo.</div>
   <div id="lector"></div>
@@ -37,7 +45,22 @@
   <label for="codigo">O escribe el código (o usa el lector de la PDA):</label>
   <input id="codigo" type="text" autocomplete="off" autocapitalize="characters" placeholder="Código del palé">
   <button id="btnEnviar" class="secundario">Registrar código</button>
+  <button id="btnCerrarCarga" class="cerrar" style="display:none">Cerrar carga</button>
+  <div id="ordenCarga"></div>
   <ul id="historial"></ul>
+  <button id="btnIncidencia" class="peligro" style="display:none">⚠ Registrar incidencia</button>
+  <div id="panelInc">
+    <h2>¿Qué ha pasado?</h2>
+    <label class="opcion"><input type="radio" name="tipoInc" value="cliente_cerrado"> Cliente cerrado o no recibe</label>
+    <label class="opcion"><input type="radio" name="tipoInc" value="faltan_sobran_pales"> Faltan palés o sobra alguno</label>
+    <label class="opcion"><input type="radio" name="tipoInc" value="averia_accidente_propio"> Avería o accidente de mi camión</label>
+    <label class="opcion"><input type="radio" name="tipoInc" value="externo_carretera"> Accidente o avería en la carretera (no es mi camión)</label>
+    <label class="opcion"><input type="radio" name="tipoInc" value="acceso_imposible"> Acceso imposible (calle cortada, obra, sin sitio)</label>
+    <label class="opcion"><input type="radio" name="tipoInc" value="otra"> Otra</label>
+    <textarea id="notaInc" placeholder="Nota (obligatoria si eliges «Otra»)" maxlength="500"></textarea>
+    <button id="btnEnviarInc" class="primario">Enviar incidencia</button>
+    <button id="btnCancelarInc" class="secundario">Cancelar</button>
+  </div>
   <div class="pie" id="pie"></div>
 </main>
 <script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
@@ -47,7 +70,11 @@
   var clave = params.get('k') || '';
   var ahoraSim = params.get('t') || '';
   var modoPda = params.get('d') === 'pda';
-  var API = 'https://n8n-host.iaclowd.com/webhook/escaneo-pales-api';
+  var modoCarga = params.get('m') === 'carga';
+  var BASE = 'https://n8n-host.iaclowd.com/webhook/';
+  var API = BASE + (modoCarga ? 'carga-pales-api' : 'escaneo-pales-api');
+  var API_INC = BASE + 'incidencia-api';
+  var OK = ['registrado', 'entregado_proximidad', 'cargado'];
   var estado = document.getElementById('estado');
   var historial = document.getElementById('historial');
   var codigoInput = document.getElementById('codigo');
@@ -56,6 +83,14 @@
   function mostrar(texto, tipo) { estado.textContent = texto; estado.className = 'estado ' + (tipo || ''); }
   function vibrar(tipo) { try { if (navigator.vibrate) navigator.vibrate(tipo === 'ok' ? 120 : [250, 120, 250]); } catch (e) {} }
 
+  if (modoCarga) {
+    document.title = 'Carga de palés';
+    document.getElementById('titulo').textContent = 'Carga de palés';
+    mostrar('Escanea cada palé al subirlo al camión. Al terminar, pulsa «Cerrar carga».');
+    document.getElementById('btnCerrarCarga').style.display = 'block';
+  } else {
+    document.getElementById('btnIncidencia').style.display = 'block';
+  }
   if (!clave) { mostrar('Enlace incompleto: falta la clave del camión. Pide el enlace a la oficina.', 'error'); }
   if (ahoraSim) document.getElementById('pie').textContent = 'Modo prueba: hora simulada ' + ahoraSim;
 
@@ -81,7 +116,7 @@
       .then(function (d) {
         var tipo = !d || !d.mensaje ? 'error'
           : d.ok === false ? 'error'
-          : (d.resultado === 'registrado' ? 'ok' : 'aviso');
+          : (OK.indexOf(d.resultado) >= 0 ? 'ok' : 'aviso');
         var texto = d && d.mensaje ? d.mensaje : 'No se ha podido registrar. Vuelve a intentarlo.';
         mostrar(texto, tipo); vibrar(tipo);
         var li = document.createElement('li'); li.className = tipo;
@@ -91,6 +126,60 @@
       .catch(function () { mostrar('Sin conexión: el palé ' + codigo + ' NO se ha registrado. Vuelve a escanearlo.', 'error'); vibrar('error'); ultimo = { codigo: '', t: 0 }; })
       .then(function () { ocupado = false; });
   }
+
+  function anotar(texto, tipo, prefijo) {
+    var li = document.createElement('li'); li.className = tipo;
+    li.textContent = new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }) + ' · ' + prefijo + texto;
+    historial.insertBefore(li, historial.firstChild);
+  }
+  function enviarJson(url, cuerpo) {
+    return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cuerpo) }).then(function (r) { return r.json(); });
+  }
+
+  // ---- Cierre de la carga (modo carga) ----
+  document.getElementById('btnCerrarCarga').addEventListener('click', function () {
+    if (ocupado || !clave) return;
+    if (!window.confirm('¿Has terminado de cargar este camión?')) return;
+    ocupado = true; mostrar('Cerrando la carga…');
+    var cuerpo = { clave: clave, accion: 'cerrar' };
+    if (ahoraSim) cuerpo.ahora = ahoraSim;
+    enviarJson(API, cuerpo).then(function (d) {
+      var tipo = !d || !d.mensaje || d.ok === false ? 'error' : ((d.faltan || []).length ? 'aviso' : 'ok');
+      var texto = d && d.mensaje ? d.mensaje : 'No se ha podido cerrar la carga. Vuelve a intentarlo.';
+      mostrar(texto, tipo); vibrar(tipo); anotar(texto, tipo, 'CIERRE · ');
+      var caja = document.getElementById('ordenCarga');
+      if (d && d.orden && d.orden.length) {
+        var html = '<b>Orden de entrega:</b><br>' + d.orden.map(function (o) { return o.orden + '. ' + o.pedido + ' (' + (o.cliente || '') + ')'; }).join('<br>');
+        if ((d.faltan || []).length) html += '<br><br><b>Faltan:</b><br>' + d.faltan.map(function (f) { return f.pedido + ': ' + f.cargados + ' de ' + f.total; }).join('<br>');
+        if ((d.avisos || []).length) html += '<br><br><b>Avisos:</b><br>' + d.avisos.join('<br>');
+        caja.innerHTML = html; caja.style.display = 'block';
+      }
+    }).catch(function () { mostrar('Sin conexión: la carga NO se ha cerrado. Vuelve a intentarlo.', 'error'); vibrar('error'); })
+      .then(function () { ocupado = false; });
+  });
+
+  // ---- Incidencia del chófer (K21) ----
+  var panelInc = document.getElementById('panelInc');
+  document.getElementById('btnIncidencia').addEventListener('click', function () { panelInc.style.display = 'block'; panelInc.scrollIntoView({ behavior: 'smooth' }); });
+  document.getElementById('btnCancelarInc').addEventListener('click', function () { panelInc.style.display = 'none'; });
+  document.getElementById('btnEnviarInc').addEventListener('click', function () {
+    var marcada = document.querySelector('input[name=tipoInc]:checked');
+    var nota = document.getElementById('notaInc').value.trim();
+    if (!marcada) { mostrar('Elige qué ha pasado.', 'aviso'); return; }
+    if (marcada.value === 'otra' && !nota) { mostrar('Escribe qué ha pasado en la nota.', 'aviso'); return; }
+    if (ocupado || !clave) return;
+    ocupado = true; mostrar('Enviando la incidencia…');
+    var cuerpo = { clave: clave, tipo: marcada.value, nota: nota };
+    if (ahoraSim) cuerpo.ahora = ahoraSim;
+    if (ubic) { cuerpo.lat = ubic.lat; cuerpo.lon = ubic.lon; cuerpo.precision = ubic.precision; }
+    enviarJson(API_INC, cuerpo).then(function (d) {
+      var ok = d && d.ok === true;
+      var texto = d && d.mensaje ? d.mensaje : 'No se ha podido registrar la incidencia. Llama al responsable o al encargado.';
+      mostrar(texto, ok ? 'aviso' : 'error'); vibrar(ok ? 'ok' : 'error'); anotar(texto, ok ? 'aviso' : 'error', 'INCIDENCIA · ');
+      if (ok) { panelInc.style.display = 'none'; document.getElementById('notaInc').value = ''; marcada.checked = false; }
+    }).catch(function () { mostrar('Sin conexión: la incidencia NO se ha enviado. Llama al responsable o al encargado.', 'error'); vibrar('error'); })
+      .then(function () { ocupado = false; });
+  });
 
   document.getElementById('btnCamara').addEventListener('click', function () {
     if (typeof Html5Qrcode === 'undefined') { mostrar('No se ha podido cargar el lector. Usa «Hacer foto del código» o escribe el código.', 'aviso'); return; }

@@ -89,7 +89,16 @@
 (function () {
   var params = new URLSearchParams(location.search);
   var clave = params.get('k') || '';
-  var ahoraSim = params.get('t') || '';
+  var ahoraSim = horaEspana(params.get('t') || '');
+  // Modo prueba: una hora sin zona («2026-12-11T10:00») se entiende como hora de España, no como UTC
+  function horaEspana(t) {
+    if (!t || /(Z|[+-]\d{2}:?\d{2})$/.test(t)) return t;
+    var comoUtc = new Date(t + 'Z');
+    if (isNaN(comoUtc)) return t;
+    var enMadrid = new Date(comoUtc.toLocaleString('en-US', { timeZone: 'Europe/Madrid' }));
+    var enUtc = new Date(comoUtc.toLocaleString('en-US', { timeZone: 'UTC' }));
+    return new Date(comoUtc.getTime() - (enMadrid - enUtc)).toISOString();
+  }
   var modoPda = params.get('d') === 'pda';
   var modoCarga = params.get('m') === 'carga';
   var BASE = 'https://n8n-host.iaclowd.com/webhook/';
@@ -116,7 +125,7 @@
     document.getElementById('btnRutaEntregada').style.display = 'block';
   }
   if (!clave) { mostrar('Enlace incompleto: falta la clave del camión. Pide el enlace a la oficina.', 'error'); }
-  if (ahoraSim) document.getElementById('pie').textContent = 'Modo prueba: hora simulada ' + ahoraSim;
+  if (ahoraSim) document.getElementById('pie').textContent = 'Modo prueba: hora simulada ' + (params.get('t') || '') + ' (hora de España)';
 
   try {
     if (navigator.geolocation) navigator.geolocation.watchPosition(function (p) {

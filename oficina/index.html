@@ -398,8 +398,10 @@
       var min = haceMin(p.registrado_en);
       var viejo = min > 10;
       var pendientes = (v.paradas || []).filter(function (x) { return x.estado === 'pendiente' || x.estado === 'en_curso'; }).length;
+      // Camiones a menos de 100 m (por ejemplo, en el mismo sitio): etiquetas una debajo de otra para que no se tapen
+      var cerca = puntos.filter(function (q) { return Math.abs(q[0] - p.lat) < 0.0009 && Math.abs(q[1] - p.lon) < 0.0012; }).length;
       var icono = L.divIcon({ className: '', iconSize: null,
-        html: '<div class="camion' + (viejo ? ' viejo' : '') + '"><span class="punto"></span>' + esc(nombre) + '</div>' });
+        html: '<div class="camion' + (viejo ? ' viejo' : '') + '" style="margin-top:' + (cerca * 28) + 'px"><span class="punto"></span>' + esc(nombre) + '</div>' });
       L.marker([p.lat, p.lon], { icon: icono })
         .bindPopup('<b>' + esc(nombre) + '</b><br>Última posición: hace ' + min + ' min (' + hora(p.registrado_en) + ')<br>Paradas por hacer: ' + pendientes)
         .addTo(capaCamiones);

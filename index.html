@@ -30,12 +30,17 @@
   .opcion { display: flex; align-items: center; gap: 10px; font-size: 17px; padding: 10px 6px; border-bottom: 1px solid #f3f4f6; }
   .opcion input { width: 22px; height: 22px; }
   textarea { width: 100%; font-size: 17px; padding: 10px; border-radius: 10px; border: 2px solid #9ca3af; min-height: 70px; margin: 10px 0; }
+  #panelCierre { display: none; background: #fff; border: 2px solid #15803d; border-radius: 12px; padding: 14px; margin-top: 12px; }
+  #panelCierre h2 { font-size: 18px; margin: 0 0 10px; color: #14532d; }
+  #pendientes { font-size: 15px; background: #fef3c7; border-radius: 8px; padding: 8px 10px; margin-bottom: 10px; }
+  #avisoChofer { display: none; background: #b91c1c; color: #fff; border-radius: 12px; padding: 14px 16px; font-size: 18px; font-weight: 600; line-height: 1.35; margin-bottom: 14px; }
   #ordenCarga { font-size: 15px; background: #fff; border-radius: 10px; padding: 8px 12px; margin-top: 8px; display: none; }
 </style>
 </head>
 <body>
 <header id="titulo">Entrega de palés</header>
 <main>
+  <div id="avisoChofer"></div>
   <div id="estado" class="estado">Escanea el código de cada palé al descargarlo.</div>
   <div id="lector"></div>
   <div id="lectorFoto" style="display:none"></div>
@@ -48,6 +53,22 @@
   <button id="btnCerrarCarga" class="cerrar" style="display:none">Cerrar carga</button>
   <div id="ordenCarga"></div>
   <ul id="historial"></ul>
+  <button id="btnRutaEntregada" class="cerrar" style="display:none">✔ Toda la ruta entregada</button>
+  <div id="panelCierre">
+    <h2>Quedan palés sin escanear</h2>
+    <div id="pendientes"></div>
+    <p style="font-size:15px;margin:0 0 8px">Si los has entregado, cierra esto y escanéalos. Si no, indica por qué:</p>
+    <label class="opcion"><input type="radio" name="motivo" value="cliente_cerrado"> Cliente cerrado o sin nadie para recibir</label>
+    <label class="opcion"><input type="radio" name="motivo" value="acceso_imposible"> Acceso imposible (calle cortada, obras, sin sitio)</label>
+    <label class="opcion"><input type="radio" name="motivo" value="fuera_horario"> Fuera del horario de recepción del cliente</label>
+    <label class="opcion"><input type="radio" name="motivo" value="pale_no_encontrado"> Palé no encontrado en el camión</label>
+    <label class="opcion"><input type="radio" name="motivo" value="cliente_no_acepta"> El cliente no acepta el palé</label>
+    <label class="opcion"><input type="radio" name="motivo" value="pale_danado"> Palé dañado</label>
+    <label class="opcion"><input type="radio" name="motivo" value="otro"> Otro motivo</label>
+    <textarea id="notaCierre" placeholder="Explica el motivo (obligatorio si eliges «Otro motivo»)" maxlength="500"></textarea>
+    <button id="btnEnviarCierre" class="primario">Enviar motivo y cerrar la ruta</button>
+    <button id="btnCancelarCierre" class="secundario">Cancelar</button>
+  </div>
   <button id="btnIncidencia" class="peligro" style="display:none">⚠ Registrar incidencia</button>
   <div id="panelInc">
     <h2>¿Qué ha pasado?</h2>
@@ -74,6 +95,8 @@
   var BASE = 'https://n8n-host.iaclowd.com/webhook/';
   var API = BASE + (modoCarga ? 'carga-pales-api' : 'escaneo-pales-api');
   var API_INC = BASE + 'incidencia-api';
+  var API_RUTA = BASE + 'cerrar-ruta-api';
+  var SB_URL = 'https://aylldzrdixgyignvisdk.supabase.co', SB_KEY = 'sb_publishable_QDoeLvMBKR45l8JgIYkTmw_iYHL69p1';
   var OK = ['registrado', 'entregado_proximidad', 'cargado'];
   var estado = document.getElementById('estado');
   var historial = document.getElementById('historial');
@@ -90,6 +113,7 @@
     document.getElementById('btnCerrarCarga').style.display = 'block';
   } else {
     document.getElementById('btnIncidencia').style.display = 'block';
+    document.getElementById('btnRutaEntregada').style.display = 'block';
   }
   if (!clave) { mostrar('Enlace incompleto: falta la clave del camión. Pide el enlace a la oficina.', 'error'); }
   if (ahoraSim) document.getElementById('pie').textContent = 'Modo prueba: hora simulada ' + ahoraSim;
@@ -180,6 +204,71 @@
     }).catch(function () { mostrar('Sin conexión: la incidencia NO se ha enviado. Llama al responsable o al encargado.', 'error'); vibrar('error'); })
       .then(function () { ocupado = false; });
   });
+
+  // Botón «Toda la ruta entregada» (K26)
+  var panelCierre = document.getElementById('panelCierre');
+  function datosBase() {
+    var c = { clave: clave };
+    if (ahoraSim) c.ahora = ahoraSim;
+    if (ubic) { c.lat = ubic.lat; c.lon = ubic.lon; }
+    return c;
+  }
+  function resultadoCierre(d) {
+    if (d.resultado === 'faltan_pales') {
+      document.getElementById('pendientes').innerHTML = '<b>' + d.cantidad + ' palé(s) sin escanear:</b><br>' +
+        (d.pendientes || []).map(function (p) { return p.codigo + ' · ' + (p.cliente || '') + ' (' + (p.pedido || '') + ')'; }).join('<br>');
+      panelCierre.style.display = 'block'; panelCierre.scrollIntoView({ behavior: 'smooth' });
+      mostrar(d.mensaje, 'aviso'); vibrar('error'); return;
+    }
+    panelCierre.style.display = 'none';
+    var ok = d.resultado === 'cerrada' || d.resultado === 'cerrada_con_pendientes';
+    mostrar(d.mensaje || 'Respuesta no válida. Vuelve a intentarlo.', ok ? 'ok' : 'error'); vibrar(ok ? 'ok' : 'error');
+    anotar(d.mensaje || '', ok ? 'ok' : 'error', 'Cierre de ruta: ');
+    if (ok) comprobarAvisos();
+  }
+  document.getElementById('btnRutaEntregada').addEventListener('click', function () {
+    if (ocupado || !clave) return;
+    ocupado = true; mostrar('Comprobando la ruta…');
+    enviarJson(API_RUTA, datosBase()).then(resultadoCierre)
+      .catch(function () { mostrar('Sin conexión: la ruta NO se ha cerrado. Vuelve a intentarlo.', 'error'); vibrar('error'); })
+      .then(function () { ocupado = false; });
+  });
+  document.getElementById('btnCancelarCierre').addEventListener('click', function () { panelCierre.style.display = 'none'; });
+  document.getElementById('btnEnviarCierre').addEventListener('click', function () {
+    var sel = document.querySelector('input[name=motivo]:checked');
+    var nota = document.getElementById('notaCierre').value.trim();
+    if (!sel) { mostrar('Elige un motivo.', 'aviso'); return; }
+    if (sel.value === 'otro' && nota.length < 5) { mostrar('Explica el motivo en la nota.', 'aviso'); return; }
+    if (ocupado) return;
+    ocupado = true; mostrar('Enviando el motivo…');
+    var c = datosBase(); c.motivo = sel.value; c.nota = nota;
+    enviarJson(API_RUTA, c).then(resultadoCierre)
+      .catch(function () { mostrar('Sin conexión: el motivo NO se ha enviado. Vuelve a intentarlo o llama al encargado.', 'error'); vibrar('error'); })
+      .then(function () { ocupado = false; });
+  });
+
+  // Avisos al chófer: palés olvidados o vuelta a la base sin cerrar (se consultan cada 30 s)
+  var avisoChofer = document.getElementById('avisoChofer'), avisosVistos = {};
+  function pitido() {
+    try { var ac = new (window.AudioContext || window.webkitAudioContext)(); [0, 0.35, 0.7].forEach(function (t) {
+      var o = ac.createOscillator(), g = ac.createGain(); o.frequency.value = 880; o.connect(g); g.connect(ac.destination);
+      g.gain.setValueAtTime(0.4, ac.currentTime + t); o.start(ac.currentTime + t); o.stop(ac.currentTime + t + 0.25); }); } catch (e) {}
+  }
+  function comprobarAvisos() {
+    if (!clave || modoCarga) return;
+    fetch(SB_URL + '/rest/v1/rpc/avisos_chofer_pendientes', { method: 'POST',
+      headers: { 'Content-Type': 'application/json', apikey: SB_KEY, Authorization: 'Bearer ' + SB_KEY }, body: JSON.stringify({ p_clave: clave }) })
+      .then(function (r) { return r.json(); })
+      .then(function (lista) {
+        if (!Array.isArray(lista) || !lista.length) { avisoChofer.style.display = 'none'; return; }
+        avisoChofer.innerHTML = lista.map(function (a) { return '⚠ ' + String(a.mensaje).replace(/[<>&]/g, ''); }).join('<br><br>');
+        avisoChofer.style.display = 'block';
+        var nuevo = lista.some(function (a) { return !avisosVistos[a.id]; });
+        lista.forEach(function (a) { avisosVistos[a.id] = true; });
+        if (nuevo) { pitido(); vibrar('error'); avisoChofer.scrollIntoView({ behavior: 'smooth' }); }
+      }).catch(function () {});
+  }
+  if (!modoCarga) { comprobarAvisos(); setInterval(comprobarAvisos, 30000); }
 
   document.getElementById('btnCamara').addEventListener('click', function () {
     if (typeof Html5Qrcode === 'undefined') { mostrar('No se ha podido cargar el lector. Usa «Hacer foto del código» o escribe el código.', 'aviso'); return; }

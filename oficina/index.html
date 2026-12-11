@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Panel de control · Entregas</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
 <style>
   * { box-sizing: border-box; }
   body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: #f3f4f6; color: #111827; font-size: 15px; }
@@ -49,6 +50,10 @@
   .caja .qr { text-align: center; } .caja .qr img { width: 200px; height: 200px; }
   .caja code { word-break: break-all; font-size: 12px; background: #f3f4f6; padding: 4px; border-radius: 4px; display: block; margin-bottom: 10px; }
   .msg { margin-top: 10px; font-size: 14px; color: #7f1d1d; }
+  #mapa { height: 380px; border-radius: 10px; }
+  .camion { display: inline-flex; align-items: center; gap: 5px; background: #0f3d5e; color: #fff; font: 600 12px system-ui, sans-serif; padding: 3px 8px; border-radius: 999px; white-space: nowrap; transform: translate(-12px, -50%); box-shadow: 0 1px 4px rgba(0,0,0,.4); }
+  .camion .punto { width: 10px; height: 10px; border-radius: 50%; background: #60a5fa; border: 2px solid #fff; }
+  .camion.viejo { background: #b91c1c; } .camion.viejo .punto { background: #fca5a5; }
   .oculto { display: none !important; }
 </style>
 </head>
@@ -93,6 +98,7 @@
   <section id="secCifras" class="oculto"><h2>Cifras de hoy <span class="nota">(las mismas del informe diario)</span></h2><div id="cifras"></div></section>
   <div class="cols">
     <div>
+      <section id="secMapa" class="oculto"><h2>Mapa de camiones en ruta <span class="nota">(última posición de cada camión; solo mientras está en ruta)</span></h2><div id="mapa"></div><div class="h" id="mapaNota"></div></section>
       <section><h2>Camiones y paradas</h2><div id="viajes"></div></section>
       <section id="secDecisiones"><h2>Decisiones del sistema sobre palés <span class="nota">(otro camión, camión mixto o ruta de mañana)</span></h2><ul class="lista" id="decisiones"></ul></section>
       <section id="secPedidos" class="oculto"><h2>Pedidos por entregar <span class="nota">(marcar urgente)</span></h2><div id="pedidos"></div></section>
@@ -108,6 +114,7 @@
 </main>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
 (function () {
   var SUPABASE_URL = 'https://aylldzrdixgyignvisdk.supabase.co';
@@ -118,7 +125,7 @@
   var almacen;
   try { localStorage.setItem('_p', '1'); localStorage.removeItem('_p'); almacen = localStorage; } catch (e) { almacen = undefined; }
   var sb = supabase.createClient(SUPABASE_URL, CLAVE_PUBLICA, { auth: { persistSession: !!almacen, storage: almacen } });
-  var temporizador = null, perfil = null, factorAlta = null;
+  var temporizador = null, perfil = null, factorAlta = null, mapa = null, capaCamiones = null, mapaEncuadrado = false;
 
   // Qué ve y qué puede hacer cada rol. La base de datos lo comprueba igualmente: esto solo ordena la pantalla.
   var ROLES = {
@@ -223,6 +230,7 @@
     $('secCifras').classList.toggle('oculto', !puede('cifras'));
     $('secPedidos').classList.toggle('oculto', !puede('urgente'));
     $('secAvisosChofer').classList.toggle('oculto', perfil.rol === 'atencion_cliente' || perfil.rol === 'direccion');
+    $('secMapa').classList.toggle('oculto', !puede('posicion') || typeof L === 'undefined');
     $('msgLogin').textContent = ''; pantalla('panel'); cargar();
     clearInterval(temporizador); temporizador = setInterval(cargar, REFRESCO_MS);
   }
@@ -253,7 +261,7 @@
       return Promise.all([
         idsV.length ? sb.from('cargas').select('viaje_id,pale_id,pales(codigo,estado,pedido_id)').in('viaje_id', idsV) : vacio,
         idsV.length ? sb.from('entregas').select('parada_id,pale_id,dentro_de_zona').in('viaje_id', idsV) : vacio,
-        (idsVeh.length && puede('posicion')) ? sb.from('posiciones').select('vehiculo_id,registrado_en').in('vehiculo_id', idsVeh).order('registrado_en', { ascending: false }).limit(200) : vacio,
+        (idsVeh.length && puede('posicion')) ? sb.from('posiciones').select('vehiculo_id,registrado_en,lat,lon').in('vehiculo_id', idsVeh).order('registrado_en', { ascending: false }).limit(200) : vacio,
         idsPed.length ? sb.from('pales').select('codigo,estado,pedido_id,pedidos(referencia,clientes_destino(nombre))').in('pedido_id', idsPed).in('estado', ['no_entregado', 'pendiente_revision', 'no_cargado']) : vacio,
         qPed,
         sb.from('vehiculos').select('id,matricula,nombre')
@@ -264,7 +272,8 @@
   function pintar(viajes, eventos, avisos, incidencias, avisosChofer, cifras, extra) {
     var cargas = extra[0].data || [], entregas = extra[1].data || [], posiciones = extra[2].data || [], palesMal = extra[3].data || [], pedidos = extra[4].data || [];
     var nomVeh = {}; (extra[5].data || []).forEach(function (v) { nomVeh[v.id] = v.nombre || v.matricula; });
-    var ultPos = {}; posiciones.forEach(function (p) { if (!ultPos[p.vehiculo_id]) ultPos[p.vehiculo_id] = p.registrado_en; });
+    var ultPos = {}, ultPunto = {}; posiciones.forEach(function (p) { if (!ultPos[p.vehiculo_id]) { ultPos[p.vehiculo_id] = p.registrado_en; ultPunto[p.vehiculo_id] = p; } });
+    try { pintarMapa(viajes, ultPunto); } catch (e) { $('mapaNota').textContent = 'No se ha podido dibujar el mapa en este navegador; el resto del panel funciona.'; }
     var enRuta = 0, pendientes = 0;
 
     // Camiones y paradas
@@ -372,6 +381,36 @@
     $('actualizado').textContent = 'Actualizado ' + new Date().toLocaleTimeString('es-ES', { timeZone: 'Europe/Madrid' }) + (verSim() ? ' · SIMULACIÓN' : '');
   }
 
+  // Mapa (OpenStreetMap, gratis): solo camiones EN RUTA y solo para oficina y encargado (K1, protección de datos)
+  function pintarMapa(viajes, ultPunto) {
+    if (!puede('posicion') || typeof L === 'undefined') return;
+    if (!mapa) {
+      mapa = L.map('mapa', { scrollWheelZoom: false }).setView([41.98, 2.82], 9);
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '&copy; OpenStreetMap' }).addTo(mapa);
+      capaCamiones = L.layerGroup().addTo(mapa);
+    }
+    capaCamiones.clearLayers();
+    var puntos = [], sinPos = [];
+    viajes.filter(function (v) { return v.estado === 'en_ruta'; }).forEach(function (v) {
+      var nombre = v.vehiculos ? (v.vehiculos.nombre || v.vehiculos.matricula) : 'Camión';
+      var p = ultPunto[v.vehiculo_id];
+      if (!p || p.lat == null) { sinPos.push(nombre); return; }
+      var min = haceMin(p.registrado_en);
+      var viejo = min > 10;
+      var pendientes = (v.paradas || []).filter(function (x) { return x.estado === 'pendiente' || x.estado === 'en_curso'; }).length;
+      var icono = L.divIcon({ className: '', iconSize: null,
+        html: '<div class="camion' + (viejo ? ' viejo' : '') + '"><span class="punto"></span>' + esc(nombre) + '</div>' });
+      L.marker([p.lat, p.lon], { icon: icono })
+        .bindPopup('<b>' + esc(nombre) + '</b><br>Última posición: hace ' + min + ' min (' + hora(p.registrado_en) + ')<br>Paradas por hacer: ' + pendientes)
+        .addTo(capaCamiones);
+      puntos.push([p.lat, p.lon]);
+    });
+    if (puntos.length && !mapaEncuadrado) { mapa.fitBounds(puntos, { padding: [40, 40], maxZoom: 13 }); mapaEncuadrado = true; }
+    setTimeout(function () { mapa.invalidateSize(); }, 50);
+    $('mapaNota').textContent = (puntos.length ? puntos.length + ' camión(es) en el mapa. En rojo, los que llevan más de 10 min sin enviar posición.' : 'Ningún camión en ruta con posición.') +
+      (sinPos.length ? ' Sin posición: ' + sinPos.join(', ') + '.' : '');
+  }
+
   function accion(boton, rpc, args, pregunta) {
     var motivo = window.prompt(pregunta, '');
     if (motivo === null) return;
@@ -404,8 +443,8 @@
     sb.auth.mfa.listFactors().then(function (r) { var f = (r.data && r.data.totp) || []; if (f.length) verificar(f[0].id, $('codigo').value, 'msgPaso2'); });
   });
   $('codigo').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('btnPaso2').click(); });
-  $('btnSalir').addEventListener('click', function () { clearInterval(temporizador); perfil = null; sb.auth.signOut().then(function () { pantalla('login'); }); });
-  $('verSim').addEventListener('change', cargar);
+  $('btnSalir').addEventListener('click', function () { clearInterval(temporizador); perfil = null; mapaEncuadrado = false; sb.auth.signOut().then(function () { pantalla('login'); }); });
+  $('verSim').addEventListener('change', function () { mapaEncuadrado = false; cargar(); });
   if (new URLSearchParams(location.search).get('sim') === '1') $('verSim').checked = true;
   sb.auth.getSession().then(function (r) { if (r.data && r.data.session) comprobarAcceso(); });
 })();

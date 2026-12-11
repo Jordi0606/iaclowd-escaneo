@@ -113,6 +113,7 @@
   var SUPABASE_URL = 'https://aylldzrdixgyignvisdk.supabase.co';
   var CLAVE_PUBLICA = 'sb_publishable_QDoeLvMBKR45l8JgIYkTmw_iYHL69p1';   // clave pública: sin alta en la lista blanca no da acceso a nada
   var REFRESCO_MS = 15000;
+  var RECOLOCAR_URL = 'https://n8n-host.iaclowd.com/webhook/recolocar-anulados';
   var $ = function (id) { return document.getElementById(id); };
   var almacen;
   try { localStorage.setItem('_p', '1'); localStorage.removeItem('_p'); almacen = localStorage; } catch (e) { almacen = undefined; }
@@ -376,6 +377,12 @@
     if (motivo === null) return;
     args.p_motivo = motivo; boton.disabled = true;
     sb.rpc(rpc, args).then(function (r) {
+      // Tras anular, pide al sistema que recoloque los palés al momento (sin repetir camión). n8n solo acepta
+      // anulaciones reales, de hace menos de 10 minutos y una sola vez: lo comprueba la base de datos.
+      if (!r.error && r.data && r.data.ok && r.data.anulacion) {
+        try { fetch(RECOLOCAR_URL + '?a=' + encodeURIComponent(r.data.anulacion), { method: 'POST', mode: 'no-cors' }); } catch (e) {}
+        setTimeout(cargar, 6000);
+      }
       window.alert(r.error ? 'No se ha podido hacer: ' + r.error.message : r.data.mensaje);
       cargar();
     });
@@ -387,7 +394,7 @@
     if ((id = t.getAttribute('data-cerrar'))) accion(t, 'oficina_cerrar_parada', { p_parada: id }, '¿Cerrar esta parada a mano? Los palés sin escanear pasarán a «no entregado». Motivo (opcional):');
     else if ((id = t.getAttribute('data-urgente'))) accion(t, 'panel_marcar_urgente', { p_pedido: id }, '¿Marcar el pedido ' + t.getAttribute('data-ref') + ' como URGENTE? Motivo (opcional):');
     else if ((id = t.getAttribute('data-incidencia'))) accion(t, 'panel_cerrar_incidencia', { p_id: id }, '¿Cerrar esta incidencia del chófer? El sistema volverá a avisar a los clientes con normalidad. Motivo (opcional):');
-    else if ((id = t.getAttribute('data-anular'))) accion(t, 'panel_anular_reasignacion', { p_evento: Number(id) }, '¿Anular esta decisión? Los palés que aún no se hayan cargado quedan sin camión y vuelven a la cola de pendientes de hoy. Motivo (opcional):');
+    else if ((id = t.getAttribute('data-anular'))) accion(t, 'panel_anular_reasignacion', { p_evento: Number(id) }, '¿Anular esta decisión? El sistema recolocará al momento los palés que aún no se hayan cargado, sin repetir este camión ni otro ya probado hoy. Motivo (opcional):');
   });
   $('btnEntrar').addEventListener('click', entrar);
   $('pass').addEventListener('keydown', function (e) { if (e.key === 'Enter') entrar(); });
